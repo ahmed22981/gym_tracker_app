@@ -1,5 +1,6 @@
-import {describe, test, expect, beforeEach, vi} from "vitest";
-import {createSession, createCustomMeal} from "./client";
+import {describe, test, expect, beforeEach, afterEach ,vi} from "vitest";
+import {createSession} from "./workouts";
+import {createCustomMeal} from "./nutrition";
 
 vi.mock("axios", () => {
   return {
@@ -19,6 +20,10 @@ vi.mock("axios", () => {
     },
   };
 });
+
+afterEach(()=>{
+  vi.unstubAllGlobals();
+})
 
 describe("API Client Offline Logic", () => {
   beforeEach(() => {
