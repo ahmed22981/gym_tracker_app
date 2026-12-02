@@ -2,10 +2,10 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, test, expect, vi, beforeEach } from 'vitest';
 import AddLogModal from './AddLogModal';
-import * as api from '../api/client';
+import * as api from '../api/workouts';
 import { TimerProvider } from '../context/TimerContext';
 
-vi.mock('../api/client', () => ({
+vi.mock('../api/workouts', () => ({
   getExercises: vi.fn(),
   createLog: vi.fn(),
 }));

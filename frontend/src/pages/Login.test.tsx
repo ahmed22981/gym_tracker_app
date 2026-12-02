@@ -3,14 +3,14 @@ import userEvent from '@testing-library/user-event';
 import { describe, test, expect, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import Login from './Login';
-import * as api from '../api/client';
+import * as api from '../api/auth';
 import { AuthProvider } from '../context/AuthContext';
 
 vi.mock('@react-oauth/google', () => ({
   GoogleLogin: () => <button>Mock Google Login</button>
 }));
 
-vi.mock('../api/client', () => ({
+vi.mock('../api/auth', () => ({
   login: vi.fn(),
   googleLogin: vi.fn(),
 }));
