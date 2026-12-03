@@ -222,31 +222,76 @@ class CustomMealSerializer(serializers.ModelSerializer):
 
 
 class DailyFoodLogSerializer(serializers.ModelSerializer):
-    user = serializers.ReadOnlyField(source='user.username')
+
+    user = serializers.ReadOnlyField(
+        source='user.username'
+    )
+
+    custom_meal = serializers.PrimaryKeyRelatedField(
+        queryset=CustomMeal.objects.none(),
+        required=False,
+        allow_null=True
+    )
 
     meal_name = serializers.CharField(required=False)
+
     class Meta:
         model = DailyFoodLog
         fields = '__all__'
-        read_only_fields = ['calories', 'protein', 'carbs', 'fats']
+        read_only_fields = [
+            'calories',
+            'protein',
+            'carbs',
+            'fats'
+        ]
+
+    def get_fields(self):
+        fields = super().get_fields()
+
+        request = self.context.get('request')
+
+        if request is not None and request.user.is_authenticated:
+            fields['custom_meal'].queryset = (
+                CustomMeal.objects.filter(
+                    user=request.user
+                )
+            )
+
+        return fields
 
     def create(self, validated_data):
-        # if user choose existing meal, calculate macros automatic
         custom_meal = validated_data.get('custom_meal')
         servings = validated_data.get('servings', 1.0)
 
         if custom_meal:
             validated_data['meal_name'] = custom_meal.name
-            validated_data['calories'] = int(custom_meal.calories * servings)
-            validated_data['protein'] = int(custom_meal.protein * servings)
-            validated_data['carbs'] = int(custom_meal.carbs * servings)
-            validated_data['fats'] = int(custom_meal.fats * servings)
+            validated_data['calories'] = int(
+                custom_meal.calories * servings
+            )
+            validated_data['protein'] = int(
+                custom_meal.protein * servings
+            )
+            validated_data['carbs'] = int(
+                custom_meal.carbs * servings
+            )
+            validated_data['fats'] = int(
+                custom_meal.fats * servings
+            )
+
         else:
-            # if input meals manualy must sent the macros with the frontend
             request = self.context.get('request')
-            validated_data['calories'] = int(request.data.get('calories', 0) * servings)
-            validated_data['protein'] = int(request.data.get('protein', 0) * servings)
-            validated_data['carbs'] = int(request.data.get('carbs', 0) * servings)
-            validated_data['fats'] = int(request.data.get('fats', 0) * servings)
+
+            validated_data['calories'] = int(
+                request.data.get('calories', 0) * servings
+            )
+            validated_data['protein'] = int(
+                request.data.get('protein', 0) * servings
+            )
+            validated_data['carbs'] = int(
+                request.data.get('carbs', 0) * servings
+            )
+            validated_data['fats'] = int(
+                request.data.get('fats', 0) * servings
+            )
 
         return super().create(validated_data)

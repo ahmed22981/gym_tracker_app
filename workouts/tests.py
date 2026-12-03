@@ -849,3 +849,326 @@ class RoutineTemplateAuthorizationTest(APITestCase):
             WorkoutLog.objects.count(),
             0
         )
+
+class NutritionAuthorizationTest(APITestCase):
+
+    @classmethod
+    def setUpTestData(cls):
+
+        cls.user_a = User.objects.create_user(
+            username="nutrition_user_a",
+            password="TestPassword123"
+        )
+
+        cls.user_b = User.objects.create_user(
+            username="nutrition_user_b",
+            password="TestPassword123"
+        )
+
+        cls.meal_a = CustomMeal.objects.create(
+            user=cls.user_a,
+            name="Oats and Whey",
+            calories=350,
+            protein=30,
+            carbs=50,
+            fats=8
+        )
+
+        cls.meal_b = CustomMeal.objects.create(
+            user=cls.user_b,
+            name="Chicken and Rice",
+            calories=500,
+            protein=40,
+            carbs=60,
+            fats=11
+        )
+
+        cls.log_a = DailyFoodLog.objects.create(
+            user=cls.user_a,
+            date=date.today(),
+            custom_meal=cls.meal_a,
+            meal_name=cls.meal_a.name,
+            servings=1,
+            calories=350,
+            protein=30,
+            carbs=50,
+            fats=8
+        )
+
+        cls.log_b = DailyFoodLog.objects.create(
+            user=cls.user_b,
+            date=date.today(),
+            custom_meal=cls.meal_b,
+            meal_name=cls.meal_b.name,
+            servings=1,
+            calories=500,
+            protein=40,
+            carbs=60,
+            fats=11
+        )
+
+    def setUp(self):
+
+        self.client.force_authenticate(
+            user=self.user_a
+        )
+
+        self.food_log_url = reverse("food-log-list")
+
+        self.log_a_url = reverse(
+            "food-log-detail",
+            kwargs={"pk": self.log_a.id}
+        )
+
+        self.log_b_url = reverse(
+            "food-log-detail",
+            kwargs={"pk": self.log_b.id}
+        )
+
+        self.meal_b_url = reverse(
+            "custom-meal-detail",
+            kwargs={"pk": self.meal_b.id}
+        )
+
+    def test_can_create_food_log_with_own_meal(self):
+
+        response = self.client.post(
+            self.food_log_url,
+            {
+                "date": str(date.today()),
+                "custom_meal": str(self.meal_a.id),
+                "servings": 2
+            },
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_201_CREATED
+        )
+
+        self.assertEqual(
+            response.data["calories"],
+            700
+        )
+
+        self.assertEqual(
+            response.data["protein"],
+            60
+        )
+
+        new_log = DailyFoodLog.objects.get(
+            id=response.data["id"]
+        )
+
+        self.assertEqual(
+            new_log.user_id,
+            self.user_a.id
+        )
+
+        self.assertEqual(
+            new_log.custom_meal_id,
+            self.meal_a.id
+        )
+
+    def test_cannot_create_food_log_with_another_users_meal(self):
+
+        response = self.client.post(
+            self.food_log_url,
+            {
+                "date": str(date.today()),
+                "custom_meal": str(self.meal_b.id),
+                "servings": 2
+            },
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+        self.assertEqual(
+            DailyFoodLog.objects.count(),
+            2
+        )
+
+    def test_cannot_change_food_log_to_another_users_meal(self):
+
+        response = self.client.patch(
+            self.log_a_url,
+            {
+                "custom_meal": str(self.meal_b.id)
+            },
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+        self.log_a.refresh_from_db()
+
+        self.assertEqual(
+            self.log_a.custom_meal_id,
+            self.meal_a.id
+        )
+
+        self.assertEqual(
+            self.log_a.calories,
+            350
+        )
+
+    def test_cannot_read_another_users_food_log(self):
+
+        response = self.client.get(
+            self.log_b_url
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_404_NOT_FOUND
+        )
+
+    def test_cannot_update_another_users_food_log(self):
+
+        response = self.client.patch(
+            self.log_b_url,
+            {
+                "servings": 5
+            },
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_404_NOT_FOUND
+        )
+
+        self.log_b.refresh_from_db()
+
+        self.assertEqual(
+            self.log_b.servings,
+            1
+        )
+
+    def test_cannot_read_another_users_custom_meal(self):
+
+        response = self.client.get(
+            self.meal_b_url
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_404_NOT_FOUND
+        )
+    def test_can_create_manual_food_log_without_custom_meal(self):
+        response = self.client.post(
+            self.food_log_url,
+            {
+                "date": str(date.today()),
+                "meal_name": "Banana",
+                "servings": 1,
+                "calories": 95,
+                "protein": 1,
+                "carbs": 25,
+                "fats": 0
+            },
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_201_CREATED
+        )
+
+        log = DailyFoodLog.objects.get(
+            id=response.data["id"]
+        )
+
+        self.assertEqual(log.user_id, self.user_a.id)
+        self.assertIsNone(log.custom_meal_id)
+        self.assertEqual(log.meal_name, "Banana")
+        self.assertEqual(log.calories, 95)
+
+    def test_can_create_manual_food_log_with_null_custom_meal(self):
+        response = self.client.post(
+            self.food_log_url,
+            {
+                "date": str(date.today()),
+                "custom_meal": None,
+                "meal_name": "Apple",
+                "servings": 2,
+                "calories": 80,
+                "protein": 0,
+                "carbs": 20,
+                "fats": 0
+            },
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_201_CREATED
+        )
+
+        log = DailyFoodLog.objects.get(
+            id=response.data["id"]
+        )
+
+        self.assertIsNone(log.custom_meal_id)
+        self.assertEqual(log.calories, 160)
+        self.assertEqual(log.carbs, 40)
+
+    def test_rejects_nonexistent_custom_meal(self):
+        response = self.client.post(
+            self.food_log_url,
+            {
+                "date": str(date.today()),
+                "custom_meal": str(uuid.uuid4()),
+                "servings": 1
+            },
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+        self.assertEqual(
+            DailyFoodLog.objects.count(),
+            2
+        )
+
+    def test_can_update_own_food_log_details(self):
+        response = self.client.patch(
+            self.log_a_url,
+            {
+                "details": "Breakfast after workout"
+            },
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK
+        )
+
+        self.log_a.refresh_from_db()
+
+        self.assertEqual(
+            self.log_a.details,
+            "Breakfast after workout"
+        )
+
+        self.assertEqual(
+            self.log_a.custom_meal_id,
+            self.meal_a.id
+        )
+
+        self.assertEqual(
+            self.log_a.calories,
+            350
+        )
