@@ -2,11 +2,15 @@
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { describe, test, expect, vi, beforeEach } from "vitest";
 import Nutrition from "./Nutrition";
-import * as api from "../api/client";
+import * as authApi  from "../api/auth";
+import * as nutritionApi from "../api/nutrition";
 
-vi.mock("../api/client", () => ({
+vi.mock("../api/auth", () => ({
   getUserProfile: vi.fn(),
   updateUserProfile: vi.fn(),
+}));
+
+vi.mock("../api/nutrition", () => ({
   getDailySummary: vi.fn(),
   getDailyFoodLogs: vi.fn(),
   getCustomMeals: vi.fn(),
@@ -14,6 +18,8 @@ vi.mock("../api/client", () => ({
   createCustomMeal: vi.fn(),
   deleteDailyFoodLog: vi.fn(),
   deleteCustomMeal: vi.fn(),
+  generateAIMealPlan: vi.fn(),
+  saveAIMealPlan: vi.fn(),
 }));
 
 describe("Nutrition Integration Tests", () => {
@@ -43,10 +49,10 @@ describe("Nutrition Integration Tests", () => {
   });
 
   test("renders macro dashboard when profile exists", async () => {
-    vi.mocked(api.getUserProfile).mockResolvedValue(mockProfile as any);
-    vi.mocked(api.getDailySummary).mockResolvedValue(mockSummary);
-    vi.mocked(api.getDailyFoodLogs).mockResolvedValue([]);
-    vi.mocked(api.getCustomMeals).mockResolvedValue([]);
+    vi.mocked(authApi.getUserProfile).mockResolvedValue(mockProfile as any);
+    vi.mocked(nutritionApi.getDailySummary).mockResolvedValue(mockSummary);
+    vi.mocked(nutritionApi.getDailyFoodLogs).mockResolvedValue([]);
+    vi.mocked(nutritionApi.getCustomMeals).mockResolvedValue([]);
 
     render(<Nutrition />);
 
@@ -58,11 +64,11 @@ describe("Nutrition Integration Tests", () => {
   });
 
   test("opens modal and submits quick add food", async () => {
-    vi.mocked(api.getUserProfile).mockResolvedValue(mockProfile as any);
-    vi.mocked(api.getDailySummary).mockResolvedValue(mockSummary);
-    vi.mocked(api.getDailyFoodLogs).mockResolvedValue([]);
-    vi.mocked(api.getCustomMeals).mockResolvedValue([]);
-    vi.mocked(api.createDailyFoodLog).mockResolvedValue({} as any);
+    vi.mocked(authApi.getUserProfile).mockResolvedValue(mockProfile as any);
+    vi.mocked(nutritionApi.getDailySummary).mockResolvedValue(mockSummary);
+    vi.mocked(nutritionApi.getDailyFoodLogs).mockResolvedValue([]);
+    vi.mocked(nutritionApi.getCustomMeals).mockResolvedValue([]);
+    vi.mocked(nutritionApi.createDailyFoodLog).mockResolvedValue({} as any);
 
     render(<Nutrition />);
 
@@ -87,7 +93,7 @@ describe("Nutrition Integration Tests", () => {
     fireEvent.click(screen.getAllByText("LOG FOOD")[1]);
 
     await waitFor(() => {
-      expect(api.createDailyFoodLog).toHaveBeenCalledWith(
+      expect(nutritionApi.createDailyFoodLog).toHaveBeenCalledWith(
         expect.objectContaining({
           meal_name: "Apple",
           calories: 95,
