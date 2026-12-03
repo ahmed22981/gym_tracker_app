@@ -3,6 +3,7 @@ from rest_framework import serializers
 from .models import Exercise, RoutineItem, RoutineTemplate, WorkoutSessison, WorkoutLog, UserProfile, CustomMeal, DailyFoodLog
 from rest_framework.validators import UniqueValidator
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
+from django.db import transaction
 
 class ExerciseSerializer(serializers.ModelSerializer):
     user = serializers.ReadOnlyField(source='user.username') # NEW
@@ -132,29 +133,73 @@ class RoutineItemSerializer(serializers.ModelSerializer):
         fields = ('id', 'template', 'exercise', 'exercise_name', 'order')
 
 class RoutineTemplateSerializer(serializers.ModelSerializer):
-    items = RoutineItemSerializer(many=True, read_only=True)
-    # Write-only field to accept a list of exercise UUIDs from React
+
+    items = RoutineItemSerializer(
+        many=True,
+        read_only=True
+    )
+
     exercise_ids = serializers.ListField(
-        child=serializers.UUIDField(), write_only=True, required=False
+        child=serializers.UUIDField(),
+        write_only=True,
+        required=False
     )
 
     class Meta:
         model = RoutineTemplate
-        fields = ('id', 'name', 'items', 'exercise_ids', 'created_at')
+        fields = (
+            'id',
+            'name',
+            'items',
+            'exercise_ids',
+            'created_at'
+        )
 
+    def validate_exercise_ids(self, value):
+        request = self.context.get('request')
+
+        if request is None or not request.user.is_authenticated:
+            raise serializers.ValidationError(
+                "Authentication is required."
+            )
+
+        requested_ids = set(value)
+
+        allowed_ids = set(
+            Exercise.objects.filter(
+                user=request.user,
+                id__in=requested_ids
+            ).values_list('id', flat=True)
+        )
+
+        if requested_ids != allowed_ids:
+            raise serializers.ValidationError(
+                "One or more exercises are invalid or unavailable."
+            )
+
+        return value
+
+    @transaction.atomic
     def create(self, validated_data):
-        # Extract the array of exercise IDs
-        exercise_ids = validated_data.pop('exercise_ids', [])
-        # Create the template itself
-        template = RoutineTemplate.objects.create(**validated_data)
-        
-        # Link the exercises to the template while keeping the order
-        for index, ex_id in enumerate(exercise_ids):
-            RoutineItem.objects.create(
+        exercise_ids = validated_data.pop(
+            'exercise_ids', []
+        )
+
+        template = RoutineTemplate.objects.create(
+            **validated_data
+        )
+
+        items = [
+            RoutineItem(
                 template=template,
-                exercise_id=ex_id,
+                exercise_id=exercise_id,
                 order=index
             )
+            for index, exercise_id in enumerate(exercise_ids)
+        ]
+
+        RoutineItem.objects.bulk_create(items)
+
         return template
     
 class UserProfileSerializer(serializers.ModelSerializer):

@@ -6,6 +6,8 @@ from rest_framework.test import APITestCase
 from rest_framework import status
 from django.urls import reverse
 from datetime import date
+import uuid 
+from unittest.mock import patch
 
 class GymModelsTest(TestCase):
     
@@ -540,4 +542,310 @@ class WorkoutLogAuthorizationTest(APITestCase):
         self.assertEqual(
             self.log_b.weight,
             100
+        )
+
+class RoutineTemplateAuthorizationTest(APITestCase):
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.user_a = User.objects.create_user(
+            username="template_user_a",
+            password="TestPassword123"
+        )
+
+        cls.user_b = User.objects.create_user(
+            username="template_user_b",
+            password="TestPassword123"
+        )
+
+        cls.exercise_a = Exercise.objects.create(
+            user=cls.user_a,
+            name="Bench Press",
+            target_muscle="Chest"
+        )
+
+        cls.exercise_a2 = Exercise.objects.create(
+            user=cls.user_a,
+            name="Shoulder Press",
+            target_muscle="Shoulders"
+        )
+
+        cls.exercise_b = Exercise.objects.create(
+            user=cls.user_b,
+            name="Squat",
+            target_muscle="Legs"
+        )
+
+        cls.template_b = RoutineTemplate.objects.create(
+            user=cls.user_b,
+            name="Private Leg Day"
+        )
+
+        RoutineItem.objects.create(
+            template=cls.template_b,
+            exercise=cls.exercise_b,
+            order=0
+        )
+
+    def setUp(self):
+        self.client.force_authenticate(user=self.user_a)
+
+        self.template_list_url = reverse("template-list")
+
+    def test_can_create_template_with_own_exercises(self):
+        data = {
+            "name": "Push Day",
+            "exercise_ids": [
+                str(self.exercise_a.id),
+                str(self.exercise_a2.id)
+            ]
+        }
+
+        response = self.client.post(
+            self.template_list_url,
+            data,
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_201_CREATED
+        )
+
+        template = RoutineTemplate.objects.get(
+            id=response.data["id"]
+        )
+
+        self.assertEqual(template.user_id, self.user_a.id)
+
+        items = template.items.order_by("order")
+
+        self.assertEqual(items.count(), 2)
+
+        self.assertEqual(
+            list(items.values_list("exercise_id", flat=True)),
+            [self.exercise_a.id, self.exercise_a2.id]
+        )
+
+    def test_cannot_create_template_with_another_users_exercise(self):
+        data = {
+            "name": "Unauthorized Template",
+            "exercise_ids": [
+                str(self.exercise_b.id)
+            ]
+        }
+
+        response = self.client.post(
+            self.template_list_url,
+            data,
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+        self.assertEqual(
+            RoutineTemplate.objects.filter(
+                user=self.user_a
+            ).count(),
+            0
+        )
+
+        self.assertEqual(RoutineItem.objects.count(), 1)
+
+    def test_rejects_template_with_mixed_exercise_ownership(self):
+        data = {
+            "name": "Mixed Template",
+            "exercise_ids": [
+                str(self.exercise_a.id),
+                str(self.exercise_b.id)
+            ]
+        }
+
+        response = self.client.post(
+            self.template_list_url,
+            data,
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+        self.assertFalse(
+            RoutineTemplate.objects.filter(
+                user=self.user_a
+            ).exists()
+        )
+
+        self.assertEqual(
+            RoutineItem.objects.count(),
+            1
+        )
+
+    def test_cannot_start_another_users_template(self):
+        start_url = reverse(
+            "template-start",
+            kwargs={"pk": self.template_b.id}
+        )
+
+        response = self.client.post(
+            start_url,
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_404_NOT_FOUND
+        )
+
+        self.assertEqual(
+            WorkoutSessison.objects.count(),
+            0
+        )
+
+        self.assertEqual(
+            WorkoutLog.objects.count(),
+            0
+        )
+    def test_rejects_nonexistent_exercise(self):
+        response = self.client.post(
+            self.template_list_url,
+            {
+                "name": "Invalid Template",
+                "exercise_ids": [
+                    str(self.exercise_a.id),
+                    str(uuid.uuid4())
+                ]
+            },
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+        self.assertFalse(
+            RoutineTemplate.objects.filter(
+                user=self.user_a
+            ).exists()
+        )
+
+        self.assertEqual(
+            RoutineItem.objects.count(),
+            1
+        )
+    def test_template_creation_rolls_back_on_failure(self):
+
+        with patch.object(
+            RoutineItem.objects,
+            "bulk_create",
+            side_effect=RuntimeError("Simulated database failure")
+        ):
+            with self.assertRaisesRegex(
+                RuntimeError,
+                "Simulated database failure"
+            ):
+                self.client.post(
+                    self.template_list_url,
+                    {
+                        "name": "Rollback Template",
+                        "exercise_ids": [
+                            str(self.exercise_a.id),
+                            str(self.exercise_a2.id)
+                        ]
+                    },
+                    format="json"
+                )
+
+        self.assertFalse(
+            RoutineTemplate.objects.filter(
+                user=self.user_a
+            ).exists()
+        )
+
+        self.assertEqual(
+            RoutineItem.objects.count(),
+            1
+        )
+
+    def test_cannot_start_template_with_unauthorized_items(self):
+
+        template = RoutineTemplate.objects.create(
+            user=self.user_a,
+            name="Invalid Legacy Template"
+        )
+
+        RoutineItem.objects.create(
+            template=template,
+            exercise=self.exercise_b,
+            order=0
+        )
+
+        response = self.client.post(
+            reverse(
+                "template-start",
+                kwargs={"pk": template.id}
+            ),
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+        self.assertEqual(
+            WorkoutSessison.objects.count(),
+            0
+        )
+
+        self.assertEqual(
+            WorkoutLog.objects.count(),
+            0
+        )
+    def test_start_template_rolls_back_on_failure(self):
+
+        template = RoutineTemplate.objects.create(
+            user=self.user_a,
+            name="Valid Template"
+        )
+
+        RoutineItem.objects.create(
+            template=template,
+            exercise=self.exercise_a,
+            order=0
+        )
+
+        start_url = reverse(
+            "template-start",
+            kwargs={"pk": template.id}
+        )
+
+        with patch.object(
+            WorkoutLog.objects,
+            "bulk_create",
+            side_effect=RuntimeError("Simulated log failure")
+        ):
+            with self.assertRaisesRegex(
+                RuntimeError,
+                "Simulated log failure"
+            ):
+                self.client.post(
+                    start_url,
+                    format="json"
+                )
+
+        self.assertEqual(
+            WorkoutSessison.objects.count(),
+            0
+        )
+
+        self.assertEqual(
+            WorkoutLog.objects.count(),
+            0
         )

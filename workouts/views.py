@@ -9,6 +9,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from .models import Exercise, WorkoutSessison, WorkoutLog, RoutineTemplate, RoutineItem, UserProfile, CustomMeal, DailyFoodLog
 from .serializers import ExerciseSerializer, RegisterSerializer, WorkoutLogSerializer, WorkoutSessionSerializer, CustomTokenObtainPairSerializer, RoutineTemplateSerializer, UserProfileSerializer, CustomMealSerializer, DailyFoodLogSerializer
 from rest_framework_simplejwt.views import TokenObtainPairView
+from django.db import transaction
 
  #GOOGLE AUTH
 from google.oauth2 import id_token
@@ -151,12 +152,25 @@ class RoutineTemplateDetailView(generics.RetrieveDestroyAPIView):
 class StartTemplateView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @transaction.atomic
     def post(self, request, pk):
         try:
             template = RoutineTemplate.objects.get(pk=pk, user=request.user)
         except RoutineTemplate.DoesNotExist:
             return Response({"error": "Template not found"}, status=404)
 
+        if template.items.exclude(
+            exercise__user_id=request.user.id
+        ).exists():
+            return Response(
+                {
+                    "detail": (
+                        "This template contains "
+                        "unavailable exercises."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
         # 1. Create a brand new empty session using the Template's name
         session = WorkoutSessison.objects.create(
             user=request.user,
@@ -205,7 +219,7 @@ class StartTemplateView(APIView):
 
         # Return the newly created session with all its populated logs to React
         session_with_logs = WorkoutSessison.objects.prefetch_related('logs__exercise').get(id=session.id)
-        serializer = WorkoutSessionSerializer(session)
+        serializer = WorkoutSessionSerializer(session_with_logs)
         return Response(serializer.data, status=201)
     
 # Analytics
