@@ -91,14 +91,11 @@ class GymApiTest(APITestCase):
         
     #Exercise View Test
     def test_get_exercise_unauthorized(self):
-        # if user not login can not see the exerciese
-        #force login
-        self.client.force_authenticate(user=self.user)
         response = self.client.get(self.exercise_list_url)
-        
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data), 1)
-        self.assertEqual(response.data[0]['name'], 'Bench Press')
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_401_UNAUTHORIZED
+        )
         
     def test_get_exercise_authorized(self):
         self.client.force_authenticate(user=self.user)
@@ -282,3 +279,265 @@ class NutritionApiTest(APITestCase):
         response = self.client.get(self.summary_url, {'date': str(date.today())})
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['consumed_calories'], 200)
+
+class WorkoutLogAuthorizationTest(APITestCase):
+
+    def setUp(self):
+        self.user_a = User.objects.create_user(
+            username="user_a",
+            password="TestPassword123"
+        )
+
+        self.user_b = User.objects.create_user(
+            username="user_b",
+            password="TestPassword123"
+        )
+
+        self.exercise_a = Exercise.objects.create(
+            user=self.user_a,
+            name="Bench Press",
+            target_muscle="Chest"
+        )
+
+        self.exercise_b = Exercise.objects.create(
+            user=self.user_b,
+            name="Squat",
+            target_muscle="Legs"
+        )
+
+        self.session_a = WorkoutSessison.objects.create(
+            user=self.user_a,
+            name="Push Day"
+        )
+
+        self.session_b = WorkoutSessison.objects.create(
+            user=self.user_b,
+            name="Leg Day"
+        )
+
+        self.log_a = WorkoutLog.objects.create(
+            session=self.session_a,
+            exercise=self.exercise_a,
+            set_number=1,
+            reps=10,
+            weight=60
+        )
+
+        self.log_b = WorkoutLog.objects.create(
+            session=self.session_b,
+            exercise=self.exercise_b,
+            set_number=1,
+            reps=10,
+            weight=100
+        )
+
+        self.log_list_url = reverse("log-list")
+
+        self.log_a_url = reverse(
+            "log-detail",
+            kwargs={"pk": self.log_a.id}
+        )
+
+        self.log_b_url = reverse(
+            "log-detail",
+            kwargs={"pk": self.log_b.id}
+        )
+
+        self.client.force_authenticate(
+            user=self.user_a
+        )
+
+    def test_can_create_log_with_own_resources(self):
+        data = {
+            "session": str(self.session_a.id),
+            "exercise": str(self.exercise_a.id),
+            "set_number": 2,
+            "reps": 12,
+            "weight": 65
+        }
+
+        response = self.client.post(
+            self.log_list_url,
+            data,
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_201_CREATED
+        )
+
+        self.assertEqual(
+            WorkoutLog.objects.filter(
+                session=self.session_a
+            ).count(),
+            2
+        )
+
+    def test_cannot_read_another_users_log(self):
+        response = self.client.get(
+            self.log_b_url
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_404_NOT_FOUND
+        )
+
+    def test_cannot_delete_another_users_log(self):
+        response = self.client.delete(
+            self.log_b_url
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_404_NOT_FOUND
+        )
+
+        self.assertTrue(
+            WorkoutLog.objects.filter(
+                id=self.log_b.id
+            ).exists()
+        )
+
+    def test_cannot_create_log_in_another_users_session(self):
+        data = {
+            "session": str(self.session_b.id),
+            "exercise": str(self.exercise_a.id),
+            "set_number": 2,
+            "reps": 10,
+            "weight": 60
+        }
+
+        response = self.client.post(
+            self.log_list_url,
+            data,
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+        self.assertEqual(
+            WorkoutLog.objects.count(),
+            2
+        )
+
+    def test_cannot_create_log_with_another_users_exercise(self):
+        data = {
+            "session": str(self.session_a.id),
+            "exercise": str(self.exercise_b.id),
+            "set_number": 2,
+            "reps": 10,
+            "weight": 60
+        }
+
+        response = self.client.post(
+            self.log_list_url,
+            data,
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+        self.assertEqual(
+            WorkoutLog.objects.count(),
+            2
+        )
+
+    def test_cannot_move_log_to_another_users_session(self):
+        response = self.client.patch(
+            self.log_a_url,
+            {
+                "session": str(self.session_b.id)
+            },
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+        self.log_a.refresh_from_db()
+
+        self.assertEqual(
+            self.log_a.session_id,
+            self.session_a.id
+        )
+
+    def test_cannot_change_log_to_another_users_exercise(self):
+        response = self.client.patch(
+            self.log_a_url,
+            {
+                "exercise": str(self.exercise_b.id)
+            },
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+        self.log_a.refresh_from_db()
+
+        self.assertEqual(
+            self.log_a.exercise_id,
+            self.exercise_a.id
+        )
+
+    def test_can_update_own_log(self):
+        response = self.client.patch(
+            self.log_a_url,
+            {
+                "reps": 12,
+                "weight": 70
+            },
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK
+        )
+
+        self.log_a.refresh_from_db()
+
+        self.assertEqual(self.log_a.reps, 12)
+        self.assertEqual(self.log_a.weight, 70)
+
+        self.assertEqual(
+            self.log_a.session_id,
+            self.session_a.id
+        )
+
+        self.assertEqual(
+            self.log_a.exercise_id,
+            self.exercise_a.id
+        )
+    def test_cannot_update_another_users_log(self):
+        response = self.client.patch(
+            self.log_b_url,
+            {
+                "weight": 150
+            },
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_404_NOT_FOUND
+        )
+
+        self.log_b.refresh_from_db()
+
+        self.assertEqual(
+            self.log_b.weight,
+            100
+        )

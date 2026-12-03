@@ -12,21 +12,57 @@ class ExerciseSerializer(serializers.ModelSerializer):
         fields = '__all__'
         
 class WorkoutLogSerializer(serializers.ModelSerializer):
-    exercise_name = serializers.ReadOnlyField(source='exercise.name')
-    
-    video_url = serializers.ReadOnlyField(source='exercise.video_url')
-    
+
+    session = serializers.PrimaryKeyRelatedField(
+        queryset=WorkoutSessison.objects.none()
+    )
+
+    exercise = serializers.PrimaryKeyRelatedField(
+        queryset=Exercise.objects.none()
+    )
+
+    exercise_name = serializers.ReadOnlyField(
+        source='exercise.name'
+    )
+
+    video_url = serializers.ReadOnlyField(
+        source='exercise.video_url'
+    )
+
     video_file = serializers.SerializerMethodField()
-    
+
     class Meta:
         model = WorkoutLog
         fields = '__all__'
-        
+
+    def get_fields(self):
+        fields = super().get_fields()
+
+        request = self.context.get('request')
+
+        if request is not None and request.user.is_authenticated:
+
+            fields['session'].queryset = (
+                WorkoutSessison.objects.filter(
+                    user=request.user
+                )
+            )
+
+            fields['exercise'].queryset = (
+                Exercise.objects.filter(
+                    user=request.user
+                )
+            )
+
+        return fields
+
     def get_video_file(self, obj):
         if obj.exercise and obj.exercise.video_file:
             return obj.exercise.video_file.url
+
         return None
-        
+
+
 class WorkoutSessionSerializer(serializers.ModelSerializer):
     logs = WorkoutLogSerializer(many=True, read_only=True)
     user = serializers.ReadOnlyField(source='user.username') # NEW
