@@ -1172,3 +1172,452 @@ class NutritionAuthorizationTest(APITestCase):
             self.log_a.calories,
             350
         )
+
+class NutritionValidationTest(APITestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.user = User.objects.create_user(
+            username="nutrition_validation_user",
+            password="TestPassword123"
+        )
+
+        cls.meal = CustomMeal.objects.create(
+            user=cls.user,
+            name="Chicken and Rice",
+            calories=500,
+            protein=40,
+            carbs=60,
+            fats=10
+        )
+
+    def setUp(self):
+        self.client.force_authenticate(user=self.user)
+
+        self.food_log_url = reverse("food-log-list")
+        self.custom_meal_url = reverse("custom-meal-list")
+
+    def manual_payload(self, **overrides):
+        payload = {
+            "date": str(date.today()),
+            "meal_name": "Test Meal",
+            "servings": 1,
+            "calories": 400,
+            "protein": 30,
+            "carbs": 50,
+            "fats": 10
+        }
+
+        payload.update(overrides)
+
+        return payload
+
+    def custom_meal_payload(self, **overrides):
+        payload = {
+            "name": "New Custom Meal",
+            "calories": 400,
+            "protein": 30,
+            "carbs": 50,
+            "fats": 10
+        }
+
+        payload.update(overrides)
+
+        return payload
+    
+    def test_rejects_negative_custom_meal_macros(self):
+
+        for field in ["calories", "protein", "carbs", "fats"]:
+
+            with self.subTest(field=field):
+
+                before_count = CustomMeal.objects.count()
+
+                response = self.client.post(
+                    self.custom_meal_url,
+                    self.custom_meal_payload(**{field: -10}),
+                    format="json"
+                )
+
+                self.assertEqual(
+                    response.status_code,
+                    status.HTTP_400_BAD_REQUEST
+                )
+
+                self.assertEqual(
+                    CustomMeal.objects.count(),
+                    before_count
+                )
+
+    def test_rejects_invalid_manual_macros(self):
+
+    # Allow us to inspect HTTP 500 responses
+    # instead of re-raising server exceptions.
+        self.client.raise_request_exception = False
+
+        invalid_values = [
+            -10,
+            "hello",
+            None,
+            12.5,
+            1000001
+        ]
+
+        for field in ["calories", "protein", "carbs", "fats"]:
+
+            for value in invalid_values:
+
+                with self.subTest(field=field, value=value):
+
+                    before_count = DailyFoodLog.objects.count()
+
+                    response = self.client.post(
+                        self.food_log_url,
+                        self.manual_payload(**{field: value}),
+                        format="json"
+                    )
+
+                    self.assertEqual(
+                        response.status_code,
+                        status.HTTP_400_BAD_REQUEST
+                    )
+
+                    self.assertEqual(
+                        DailyFoodLog.objects.count(),
+                        before_count
+                    )
+
+    def test_requires_all_manual_macros(self):
+
+        for field in ["calories", "protein", "carbs", "fats"]:
+
+            with self.subTest(field=field):
+
+                payload = self.manual_payload()
+                payload.pop(field)
+
+                before_count = DailyFoodLog.objects.count()
+
+                response = self.client.post(
+                    self.food_log_url,
+                    payload,
+                    format="json"
+                )
+
+                self.assertEqual(
+                    response.status_code,
+                    status.HTTP_400_BAD_REQUEST
+                )
+
+                self.assertEqual(
+                    DailyFoodLog.objects.count(),
+                    before_count
+                )
+
+    def test_requires_name_for_manual_food_log(self):
+
+        payload = self.manual_payload()
+        payload.pop("meal_name")
+
+        before_count = DailyFoodLog.objects.count()
+
+        response = self.client.post(
+            self.food_log_url,
+            payload,
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+        self.assertEqual(
+            DailyFoodLog.objects.count(),
+            before_count
+        )
+
+    def test_rejects_invalid_servings(self):
+
+        self.client.raise_request_exception = False
+
+        invalid_servings = [
+            0,
+            -1,
+            101,
+            "NaN",
+            "Infinity",
+            "hello"
+        ]
+
+        for value in invalid_servings:
+
+            with self.subTest(servings=value):
+
+                before_count = DailyFoodLog.objects.count()
+
+                response = self.client.post(
+                    self.food_log_url,
+                    {
+                        "date": str(date.today()),
+                        "custom_meal": str(self.meal.id),
+                        "servings": value
+                    },
+                    format="json"
+                )
+
+                self.assertEqual(
+                    response.status_code,
+                    status.HTTP_400_BAD_REQUEST
+                )
+
+                self.assertEqual(
+                    DailyFoodLog.objects.count(),
+                    before_count
+                )
+
+    def test_saved_meal_uses_server_nutrition_values(self):
+
+        response = self.client.post(
+            self.food_log_url,
+            {
+                "date": str(date.today()),
+                "custom_meal": str(self.meal.id),
+                "servings": 2,
+
+                "calories": 1,
+                "protein": 1,
+                "carbs": 1,
+                "fats": 1
+            },
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_201_CREATED
+        )
+
+        log = DailyFoodLog.objects.get(
+            id=response.data["id"]
+        )
+
+        self.assertEqual(log.calories, 1000)
+        self.assertEqual(log.protein, 80)
+        self.assertEqual(log.carbs, 120)
+        self.assertEqual(log.fats, 20)
+
+    def test_accepts_zero_macros_and_fractional_servings(self):
+
+        response = self.client.post(
+            self.food_log_url,
+            {
+                "date": str(date.today()),
+                "meal_name": "Test Drink",
+                "servings": 0.5,
+                "calories": 100,
+                "protein": 0,
+                "carbs": 24,
+                "fats": 0
+            },
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_201_CREATED
+        )
+
+        log = DailyFoodLog.objects.get(
+            id=response.data["id"]
+        )
+
+        self.assertEqual(log.servings, 0.5)
+        self.assertEqual(log.calories, 50)
+        self.assertEqual(log.protein, 0)
+        self.assertEqual(log.carbs, 12)
+        self.assertEqual(log.fats, 0)
+
+    def test_rejects_invalid_custom_meal_update(self):
+
+        url = reverse(
+            "custom-meal-detail",
+            kwargs={"pk": self.meal.id}
+        )
+
+        for field in (
+            "calories", "protein", "carbs", "fats"
+        ):
+
+            original_value = getattr(self.meal, field)
+
+            for value in [-10, 1000001]:
+
+                with self.subTest(field=field, value=value):
+
+                    response = self.client.patch(
+                        url,
+                        {field: value},
+                        format="json"
+                    )
+
+                    self.assertEqual(
+                        response.status_code,
+                        status.HTTP_400_BAD_REQUEST
+                    )
+
+                    self.meal.refresh_from_db()
+
+                    self.assertEqual(
+                        getattr(self.meal, field),
+                        original_value
+                    )
+
+    def test_cannot_update_historical_nutrition_fields(self):
+
+        log = DailyFoodLog.objects.create(
+            user=self.user,
+            custom_meal=self.meal,
+            meal_name=self.meal.name,
+            servings=2,
+            calories=1000,
+            protein=80,
+            carbs=120,
+            fats=20
+        )
+
+        url = reverse(
+            "food-log-detail",
+            kwargs={"pk": log.id}
+        )
+
+        invalid_updates = {
+            "servings": 3,
+            "calories": 1500,
+            "protein": 100,
+            "carbs": 200,
+            "fats": 50,
+            "custom_meal": None,
+            "meal_name": "Changed Meal"
+        }
+
+        for field, value in invalid_updates.items():
+
+            with self.subTest(field=field):
+
+                response = self.client.patch(
+                    url,
+                    {field: value},
+                    format="json"
+                )
+
+                self.assertEqual(
+                    response.status_code,
+                    status.HTTP_400_BAD_REQUEST
+                )
+
+        log.refresh_from_db()
+
+        self.assertEqual(log.servings, 2)
+        self.assertEqual(log.calories, 1000)
+        self.assertEqual(log.protein, 80)
+        self.assertEqual(log.carbs, 120)
+        self.assertEqual(log.fats, 20)
+        self.assertEqual(log.custom_meal_id, self.meal.id)
+        self.assertEqual(log.meal_name, self.meal.name)
+
+    def test_saved_meal_update_preserves_existing_log(self):
+
+        log = DailyFoodLog.objects.create(
+            user=self.user,
+            custom_meal=self.meal,
+            meal_name=self.meal.name,
+            servings=2,
+            calories=1000,
+            protein=80,
+            carbs=120,
+            fats=20
+        )
+
+        url = reverse(
+            "custom-meal-detail",
+            kwargs={"pk": self.meal.id}
+        )
+
+        response = self.client.patch(
+            url,
+            {"calories": 600},
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK
+        )
+
+        self.meal.refresh_from_db()
+        log.refresh_from_db()
+
+        self.assertEqual(self.meal.calories, 600)
+        self.assertEqual(log.calories, 1000)
+
+    def test_rejects_invalid_legacy_saved_meal(self):
+
+        invalid_meal = CustomMeal.objects.create(
+            user=self.user,
+            name="Invalid Legacy Meal",
+            calories=-500,
+            protein=40,
+            carbs=50,
+            fats=10
+        )
+
+        before_count = DailyFoodLog.objects.count()
+
+        response = self.client.post(
+            self.food_log_url,
+            {
+                "custom_meal": str(invalid_meal.id),
+                "servings": 2
+            },
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+        self.assertEqual(
+            DailyFoodLog.objects.count(),
+            before_count
+        )
+
+    def test_rejects_invalid_manual_meal_names(self):
+
+        invalid_names = [
+            "",
+            "   ",
+            "A" * 301
+        ]
+
+        for name in invalid_names:
+
+            with self.subTest(name=name):
+
+                before_count = DailyFoodLog.objects.count()
+
+                response = self.client.post(
+                    self.food_log_url,
+                    self.manual_payload(meal_name=name),
+                    format="json"
+                )
+
+                self.assertEqual(
+                    response.status_code,
+                    status.HTTP_400_BAD_REQUEST
+                )
+
+                self.assertEqual(
+                    DailyFoodLog.objects.count(),
+                    before_count
+                )

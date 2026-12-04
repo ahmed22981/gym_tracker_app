@@ -4,6 +4,17 @@ from .models import Exercise, RoutineItem, RoutineTemplate, WorkoutSessison, Wor
 from rest_framework.validators import UniqueValidator
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from django.db import transaction
+import math
+
+MAX_NUTRITION_VALUE = 1_000_000
+MAX_SERVINGS = 100
+
+NUTRITION_FIELDS = (
+    "calories",
+    "protein",
+    "carbs",
+    "fats",
+)
 
 class ExerciseSerializer(serializers.ModelSerializer):
     user = serializers.ReadOnlyField(source='user.username') # NEW
@@ -215,16 +226,27 @@ class UserProfileSerializer(serializers.ModelSerializer):
 
 
 class CustomMealSerializer(serializers.ModelSerializer):
-    user = serializers.ReadOnlyField(source='user.username')
+
+    user = serializers.ReadOnlyField(
+        source="user.username"
+    )
+
     class Meta:
         model = CustomMeal
-        fields = '__all__'
+        fields = "__all__"
 
+        extra_kwargs = {
+            field: {
+                "min_value": 0,
+                "max_value": MAX_NUTRITION_VALUE
+            }
+            for field in NUTRITION_FIELDS
+        }
 
 class DailyFoodLogSerializer(serializers.ModelSerializer):
 
     user = serializers.ReadOnlyField(
-        source='user.username'
+        source="user.username"
     )
 
     custom_meal = serializers.PrimaryKeyRelatedField(
@@ -233,25 +255,52 @@ class DailyFoodLogSerializer(serializers.ModelSerializer):
         allow_null=True
     )
 
-    meal_name = serializers.CharField(required=False)
+    meal_name = serializers.CharField(
+        required=False,
+        max_length=300,
+        allow_blank=False
+    )
+
+    servings = serializers.FloatField(
+        required=False,
+        max_value=MAX_SERVINGS
+    )
+
+    calories = serializers.IntegerField(
+        min_value=0,
+        max_value=MAX_NUTRITION_VALUE,
+        required=False
+    )
+
+    protein = serializers.IntegerField(
+        min_value=0,
+        max_value=MAX_NUTRITION_VALUE,
+        required=False
+    )
+
+    carbs = serializers.IntegerField(
+        min_value=0,
+        max_value=MAX_NUTRITION_VALUE,
+        required=False
+    )
+
+    fats = serializers.IntegerField(
+        min_value=0,
+        max_value=MAX_NUTRITION_VALUE,
+        required=False
+    )
 
     class Meta:
         model = DailyFoodLog
-        fields = '__all__'
-        read_only_fields = [
-            'calories',
-            'protein',
-            'carbs',
-            'fats'
-        ]
+        fields = "__all__"
 
     def get_fields(self):
         fields = super().get_fields()
 
-        request = self.context.get('request')
+        request = self.context.get("request")
 
         if request is not None and request.user.is_authenticated:
-            fields['custom_meal'].queryset = (
+            fields["custom_meal"].queryset = (
                 CustomMeal.objects.filter(
                     user=request.user
                 )
@@ -259,39 +308,109 @@ class DailyFoodLogSerializer(serializers.ModelSerializer):
 
         return fields
 
-    def create(self, validated_data):
-        custom_meal = validated_data.get('custom_meal')
-        servings = validated_data.get('servings', 1.0)
+    def validate_servings(self, value):
 
-        if custom_meal:
-            validated_data['meal_name'] = custom_meal.name
-            validated_data['calories'] = int(
-                custom_meal.calories * servings
+        if not math.isfinite(value):
+            raise serializers.ValidationError(
+                "Servings must be a finite number."
             )
-            validated_data['protein'] = int(
-                custom_meal.protein * servings
+
+        if value <= 0:
+            raise serializers.ValidationError(
+                "Servings must be greater than zero."
             )
-            validated_data['carbs'] = int(
-                custom_meal.carbs * servings
+
+        return value
+
+    def validate(self, attrs):
+
+        # Protect historical nutrition data during updates.
+        if self.instance is not None:
+
+            protected_fields = (
+                "custom_meal",
+                "meal_name",
+                "servings",
+                *NUTRITION_FIELDS
             )
-            validated_data['fats'] = int(
-                custom_meal.fats * servings
-            )
+
+            errors = {
+                field: (
+                    "This field cannot be updated "
+                    "after the food log is created."
+                )
+                for field in protected_fields
+                if field in attrs
+            }
+
+            if errors:
+                raise serializers.ValidationError(errors)
+
+            return attrs
+
+        # Creation validation.
+        custom_meal = attrs.get("custom_meal")
+
+        if custom_meal is not None:
+
+            # Protect against invalid legacy saved meals.
+            for field in NUTRITION_FIELDS:
+
+                value = getattr(custom_meal, field)
+
+                if not 0 <= value <= MAX_NUTRITION_VALUE:
+                    raise serializers.ValidationError({
+                        "custom_meal": (
+                            "This saved meal contains "
+                            "invalid nutrition values."
+                        )
+                    })
 
         else:
-            request = self.context.get('request')
 
-            validated_data['calories'] = int(
-                request.data.get('calories', 0) * servings
-            )
-            validated_data['protein'] = int(
-                request.data.get('protein', 0) * servings
-            )
-            validated_data['carbs'] = int(
-                request.data.get('carbs', 0) * servings
-            )
-            validated_data['fats'] = int(
-                request.data.get('fats', 0) * servings
-            )
+            errors = {}
+
+            if not attrs.get("meal_name"):
+                errors["meal_name"] = (
+                    "Meal name is required "
+                    "for manual food logging."
+                )
+
+            for field in NUTRITION_FIELDS:
+
+                if field not in attrs:
+                    errors[field] = (
+                        "This field is required "
+                        "for manual food logging."
+                    )
+
+            if errors:
+                raise serializers.ValidationError(errors)
+
+        return attrs
+
+    def create(self, validated_data):
+
+        custom_meal = validated_data.get("custom_meal")
+
+        servings = validated_data.get("servings", 1.0)
+
+        if custom_meal is not None:
+
+            validated_data["meal_name"] = custom_meal.name
+
+            for field in NUTRITION_FIELDS:
+
+                validated_data[field] = int(
+                    getattr(custom_meal, field) * servings
+                )
+
+        else:
+
+            for field in NUTRITION_FIELDS:
+
+                validated_data[field] = int(
+                    validated_data[field] * servings
+                )
 
         return super().create(validated_data)
