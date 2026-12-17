@@ -38,37 +38,21 @@ export default defineConfig({
 
         navigateFallback: "/index.html",
 
+        cleanupOutdatedCaches: true,
+
+        importScripts: ["/sw-privacy-cleanup.js"],
+
         runtimeCaching: [
           {
-            urlPattern: /^https:\/\/res\.cloudinary\.com\/.*/i,
-            handler: "CacheFirst",
-            options: {
-              cacheName: "gym-videos-offline-cache",
-              expiration: {maxEntries: 15, maxAgeSeconds: 30 * 24 * 60 * 60},
-              cacheableResponse: {statuses: [0, 200]},
-              rangeRequests: true,
-            },
-          },
-          {
-            urlPattern: ({url}) => url.pathname.includes("/api/"),
-            handler: "NetworkFirst",
-            options: {
-              cacheName: "gym-api-data-cache",
-              expiration: {maxEntries: 200, maxAgeSeconds: 60 * 60 * 24 * 7},
-              cacheableResponse: {statuses: [0, 200]},
-            },
-          },
-          {
-            urlPattern: ({request}) =>
-              ["POST", "PUT", "DELETE"].includes(request.method) &&
-              request.url.includes("/api/"),
+            urlPattern: ({url}) => url.pathname.startsWith("/api/"),
+
+            method: "GET",
+
             handler: "NetworkOnly",
+
             options: {
-              backgroundSync: {
-                name: "gym-offline-queue",
-                options: {
-                  maxRetentionTime: 24 * 60,
-                },
+              fetchOptions: {
+                cache: "no-store",
               },
             },
           },
