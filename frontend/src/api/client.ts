@@ -50,36 +50,3 @@ api.interceptors.response.use(
     return Promise.reject(error);
   },
 );
-
-const QUEUE_KEY = "gym_offline_queue";
-
-export const saveToOfflineQueue = (requestConfig: {
-  url: string;
-  method: string;
-  data: unknown;
-}) => {
-  const queue = JSON.parse(localStorage.getItem(QUEUE_KEY) || "[]");
-  queue.push(requestConfig);
-  localStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
-  console.log("Saved to offline queue!", requestConfig);
-};
-
-export const processOfflineQueue = async () => {
-  const queue = JSON.parse(localStorage.getItem(QUEUE_KEY) || "[]");
-  if (queue.length === 0) return;
-  localStorage.setItem(QUEUE_KEY, "[]");
-
-  for (const req of queue) {
-    try {
-      await api({url: req.url, method: req.method, data: req.data});
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    } catch (error) {
-      saveToOfflineQueue(req);
-    }
-  }
-};
-
-window.addEventListener("online", () => {
-  processOfflineQueue();
-});
-processOfflineQueue();
